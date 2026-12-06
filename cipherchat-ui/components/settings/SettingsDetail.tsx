@@ -1,9 +1,9 @@
 import { FutureSection, SectionBody, SectionHeader } from './ui';
 import ProfileSection from './ProfileSection';
-import AccountSection from './AccountSection';
+import AccountSection, { type AccountInfo } from './AccountSection';
 import PrivacySection from './PrivacySection';
 import HelpSection from './HelpSection';
-import type { Profile } from '@/lib/mockData';
+import type { Contact, Profile } from '@/lib/mockData';
 import { BoolPref, Prefs, SectionId, sectionTitles } from '@/lib/settings';
 
 // Right column for settings: shows the section picked in the menu.
@@ -12,21 +12,26 @@ export default function SettingsDetail(props: {
   onBack: () => void;
   profile: Profile;
   onProfileChange: (p: Profile) => void;
+  account: AccountInfo;
+  myFingerprint: string;
+  contacts: Contact[];
   prefs: Prefs;
   toggle: (k: BoolPref) => void;
   setPref: <K extends keyof Prefs>(k: K, v: Prefs[K]) => void;
   verified: Record<string, boolean>;
-  onToggleVerified: (id: string) => void;
+  onVerifyContact: (id: string, confirm: boolean) => void | Promise<void>;
+  onSignOut?: () => void;
 }) {
   const { section, prefs, toggle } = props;
 
-  // Privacy has its own sub-pages, so it draws its own header.
   if (section === 'privacy') {
     return (
       <PrivacySection
         onBack={props.onBack}
+        myFingerprint={props.myFingerprint}
+        contacts={props.contacts}
         verified={props.verified}
-        onToggleVerified={props.onToggleVerified}
+        onVerifyContact={props.onVerifyContact}
         prefs={prefs}
         toggle={toggle}
         setPref={props.setPref}
@@ -39,8 +44,15 @@ export default function SettingsDetail(props: {
       <SectionHeader title={sectionTitles[section]} onBack={props.onBack} />
       <SectionBody>
         {section === 'profile' && <ProfileSection profile={props.profile} onChange={props.onProfileChange} />}
-        {section === 'account' && <AccountSection profile={props.profile} prefs={prefs} toggle={toggle} />}
-        {/* Future development: Agents and Notifications */}
+        {section === 'account' && (
+          <AccountSection
+            profile={props.profile}
+            account={props.account}
+            prefs={prefs}
+            toggle={toggle}
+            onSignOut={props.onSignOut}
+          />
+        )}
         {(section === 'agents' || section === 'notifications') && <FutureSection />}
         {section === 'help' && <HelpSection />}
       </SectionBody>

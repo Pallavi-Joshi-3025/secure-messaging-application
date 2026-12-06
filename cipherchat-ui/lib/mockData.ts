@@ -10,6 +10,9 @@ export type Contact = {
   lastMessage: string;
   lastTime: string;
   unread: number;
+  conversationId?: string;
+  publicKeyBase64?: string | null;
+  keyChanged?: boolean;
 };
 
 export type Message = {
@@ -18,7 +21,7 @@ export type Message = {
   text: string; // decrypted plaintext
   ciphertext: string; // what the server actually stores (base64)
   time: string;
-  status: 'ok' | 'tampered'; // 'tampered' = AES-GCM tag check failed
+  status: 'ok' | 'tampered' | 'expired'; // 'tampered' = AES-GCM tag/replay check failed; 'expired' = prior ephemeral session
 };
 
 export const me = {

@@ -1,9 +1,28 @@
 import { Card, InfoRow, ToggleRow } from './ui';
-import { me, Profile } from '@/lib/mockData';
+import type { Profile } from '@/lib/mockData';
 import type { BoolPref, Prefs } from '@/lib/settings';
 
-// Account: security notifications + account info.
-export default function AccountSection({ profile, prefs, toggle }: { profile: Profile; prefs: Prefs; toggle: (k: BoolPref) => void }) {
+export type AccountInfo = {
+  email: string;
+  userId: string;
+  memberSince: string;
+  keyCreated: string;
+};
+
+// Account: security notifications + account info + sign out.
+export default function AccountSection({
+  profile,
+  account,
+  prefs,
+  toggle,
+  onSignOut,
+}: {
+  profile: Profile;
+  account: AccountInfo;
+  prefs: Prefs;
+  toggle: (k: BoolPref) => void;
+  onSignOut?: () => void;
+}) {
   return (
     <>
       <Card title="Security notifications">
@@ -23,17 +42,39 @@ export default function AccountSection({ profile, prefs, toggle }: { profile: Pr
         <div className="flex flex-col">
           <InfoRow label="Name" value={profile.name || '—'} />
           <InfoRow label="Username" value={`@${profile.username}`} />
-          <InfoRow label="Email" value={me.email} />
-          <InfoRow label="Member since" value={me.memberSince} />
-          <InfoRow label="Identity key created" value={me.keyCreated} />
-          <InfoRow label="User ID" value={me.userId} mono />
+          <InfoRow label="Email" value={account.email} />
+          <InfoRow label="Member since" value={account.memberSince} />
+          <InfoRow label="Identity key created" value={account.keyCreated} />
+          <InfoRow label="User ID" value={account.userId} mono />
         </div>
       </Card>
 
-      {/* TODO (backend teammate): wire these to Supabase */}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <button type="button" className="h-11 flex-1 rounded-[10px] border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50">Request account info</button>
-        <button type="button" className="h-11 flex-1 rounded-[10px] border border-red-200 bg-white text-sm font-semibold text-danger hover:bg-red-50">Delete my account</button>
+        {onSignOut && (
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="h-11 flex-1 rounded-[10px] border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50"
+          >
+            Sign out
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            const summary = JSON.stringify({ profile, account }, null, 2);
+            const blob = new Blob([summary], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'cipherchat-account-info.json';
+            a.click();
+            URL.revokeObjectURL(url);
+          }}
+          className="h-11 flex-1 rounded-[10px] border border-slate-300 bg-white text-sm font-semibold hover:bg-slate-50"
+        >
+          Export account info
+        </button>
       </div>
     </>
   );

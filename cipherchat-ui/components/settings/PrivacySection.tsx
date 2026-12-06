@@ -1,17 +1,8 @@
 // Privacy — WhatsApp-style list with sub-pages.
-//
-//  Who can see my personal info
-//    Last seen and online   ›   (Everyone / My contacts / Nobody)
-//    Profile picture        ›   (Everyone / My contacts / Nobody)
-//    Read receipts          [switch]
-//  Encryption and keys
-//    Identity key fingerprint ›  (masked; "Show" is future development)
-//    Verify contacts          ›  (pick a contact, masked fingerprint, mark verified)
-//    Lab test mode          [switch]
 import { useState } from 'react';
 import { EyeIcon } from '../Icons';
 import { Card, LinkRow, ListGroup, RowBox, SectionBody, SectionHeader, ToggleRow } from './ui';
-import { contacts, me } from '@/lib/mockData';
+import type { Contact } from '@/lib/mockData';
 import { BoolPref, Prefs, Visibility, visibilityLabels } from '@/lib/settings';
 
 type Sub = null | 'lastSeen' | 'profilePhoto' | 'myKey' | 'verify';
@@ -24,11 +15,20 @@ const subTitles: Record<Exclude<Sub, null>, string> = {
 };
 
 export default function PrivacySection({
-  onBack, verified, onToggleVerified, prefs, toggle, setPref,
+  onBack,
+  myFingerprint,
+  contacts,
+  verified,
+  onVerifyContact,
+  prefs,
+  toggle,
+  setPref,
 }: {
   onBack: () => void;
+  myFingerprint: string;
+  contacts: Contact[];
   verified: Record<string, boolean>;
-  onToggleVerified: (id: string) => void;
+  onVerifyContact: (id: string, confirm: boolean) => void | Promise<void>;
   prefs: Prefs;
   toggle: (k: BoolPref) => void;
   setPref: <K extends keyof Prefs>(k: K, v: Prefs[K]) => void;
@@ -57,8 +57,14 @@ export default function PrivacySection({
               onChange={(v) => setPref('profilePhoto', v)}
             />
           )}
-          {sub === 'myKey' && <MyKeyPage />}
-          {sub === 'verify' && <VerifyPage verified={verified} onToggleVerified={onToggleVerified} />}
+          {sub === 'myKey' && <MyKeyPage fingerprint={myFingerprint} />}
+          {sub === 'verify' && (
+            <VerifyPage
+              contacts={contacts}
+              verified={verified}
+              onVerifyContact={onVerifyContact}
+            />
+          )}
         </SectionBody>
       </section>
     );
@@ -85,10 +91,16 @@ export default function PrivacySection({
         </ListGroup>
 
         <ListGroup heading="Encryption and keys">
-          <LinkRow title="Identity key fingerprint" value="Hidden" onClick={() => setSub('myKey')} />
+          <LinkRow title="Identity key fingerprint" value="Tap to view" onClick={() => setSub('myKey')} />
           <LinkRow
             title="Verify contacts"
-            value={notVerified === 0 ? 'All contacts verified' : `${notVerified} contact${notVerified > 1 ? 's' : ''} not verified`}
+            value={
+              contacts.length === 0
+                ? 'No contacts yet'
+                : notVerified === 0
+                ? 'All contacts verified'
+                : `${notVerified} contact${notVerified > 1 ? 's' : ''} not verified`
+            }
             valueTone={notVerified === 0 ? 'ok' : 'warn'}
             onClick={() => setSub('verify')}
           />
@@ -98,13 +110,13 @@ export default function PrivacySection({
               variant="list"
               tone="warn"
               title="Lab test mode"
-              description="Skip Ed25519 signatures to demo a MITM attack on an unauthenticated exchange."
+              description="Indicator only: live Supabase chats always enforce Ed25519 signatures. Use crypto-dev/demo for unauthenticated MITM experiments."
               checked={prefs.labMode}
               onChange={() => toggle('labMode')}
             />
             {prefs.labMode && (
               <div className="mt-3 rounded-[10px] border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
-                Test mode on: new sessions are NOT authenticated. Use only for the experiment.
+                Live chat remains Ed25519-authenticated per protocol policy. Run <code>npm test</code> or <code>npm run browser-demo</code> inside <code>crypto-dev/</code> for the unauthenticated MITM lab demo.
               </div>
             )}
           </RowBox>
@@ -114,7 +126,6 @@ export default function PrivacySection({
   );
 }
 
-// Radio list: Everyone / My contacts / Nobody.
 function VisibilityPicker({ question, value, onChange, note }: { question: string; value: Visibility; onChange: (v: Visibility) => void; note?: string }) {
   return (
     <>
@@ -141,11 +152,15 @@ function VisibilityPicker({ question, value, onChange, note }: { question: strin
   );
 }
 
-// Your own fingerprint (always masked for now).
-function MyKeyPage() {
+function MyKeyPage({ fingerprint }: { fingerprint: string }) {
+  const [revealed, setRevealed] = useState(false);
+
   return (
-    <Card title="Your identity key fingerprint" right={<RevealButton label="your fingerprint" />}>
-      <Fingerprint value={me.fingerprint} />
+    <Card
+      title="Your identity key fingerprint"
+      right={<RevealButton label="your fingerprint" revealed={revealed} onToggle={() => setRevealed((r) => !r)} />}
+    >
+      <Fingerprint value={fingerprint || 'Not generated yet'} revealed={revealed} />
       <p className="text-xs leading-relaxed text-slate-600">
         Read this to your contact over a trusted channel (in person or a call). If both sides match, nobody is in the middle.
       </p>
@@ -153,65 +168,120 @@ function MyKeyPage() {
   );
 }
 
-// Pick a contact, compare their (masked) fingerprint, mark verified.
-function VerifyPage({ verified, onToggleVerified }: { verified: Record<string, boolean>; onToggleVerified: (id: string) => void }) {
-  const [selectedId, setSelectedId] = useState(contacts[0].id);
-  const contact = contacts.find((c) => c.id === selectedId)!;
-  const isVerified = verified[selectedId];
+function VerifyPage({
+  contacts,
+  verified,
+  onVerifyContact,
+}: {
+  contacts: Contact[];
+  verified: Record<string, boolean>;
+  onVerifyContact: (id: string, confirm: boolean) => void | Promise<void>;
+}) {
+  const [selectedId, setSelectedId] = useState(contacts[0]?.id ?? '');
+  const [revealed, setRevealed] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (contacts.length === 0) {
+    return (
+      <Card title="Verify a contact">
+        <p className="text-sm text-slate-600">Start a chat with a contact first to verify their Ed25519 fingerprint.</p>
+      </Card>
+    );
+  }
+
+  const contact = contacts.find((c) => c.id === selectedId) ?? contacts[0];
+  const isVerified = !!verified[contact.id];
+
+  async function handleToggle() {
+    setBusy(true);
+    try {
+      await onVerifyContact(contact.id, !isVerified);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <Card
       title="Verify a contact"
-      right={<span className={`text-xs font-semibold ${isVerified ? 'text-primary' : 'text-warn'}`}>{isVerified ? 'Verified' : 'Not verified'}</span>}
+      right={
+        <span className={`text-xs font-semibold ${isVerified ? 'text-primary' : 'text-warn'}`}>
+          {contact.keyChanged ? 'Key changed!' : isVerified ? 'Verified' : 'Not verified'}
+        </span>
+      }
     >
       <label htmlFor="contact" className="sr-only">Contact</label>
-      <select id="contact" value={selectedId} onChange={(e) => setSelectedId(e.target.value)} className="h-11 rounded-[10px] border border-slate-300 bg-white px-3 text-sm">
+      <select
+        id="contact"
+        value={contact.id}
+        onChange={(e) => {
+          setSelectedId(e.target.value);
+          setRevealed(false);
+        }}
+        className="h-11 rounded-[10px] border border-slate-300 bg-white px-3 text-sm"
+      >
         {contacts.map((c) => (
-          <option key={c.id} value={c.id}>{c.name}{verified[c.id] ? '' : ' (not verified)'}</option>
+          <option key={c.id} value={c.id}>
+            {c.name} ({c.email}){verified[c.id] ? '' : ' (not verified)'}
+          </option>
         ))}
       </select>
+
+      {contact.keyChanged && (
+        <div className="rounded-[10px] border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-900">
+          Warning: {contact.name}&rsquo;s public key changed since you last pinned it. Re-verify their fingerprint out-of-band before trusting new sessions.
+        </div>
+      )}
+
       <div className="flex items-center justify-between">
         <span className="text-xs text-slate-600">{contact.name}&rsquo;s fingerprint</span>
-        <RevealButton label={`${contact.name}'s fingerprint`} />
+        <RevealButton label={`${contact.name}'s fingerprint`} revealed={revealed} onToggle={() => setRevealed((r) => !r)} />
       </div>
-      <Fingerprint value={contact.fingerprint} />
-      {/* TODO (crypto teammate): persist this flag so the handshake can require it */}
+      <Fingerprint value={contact.fingerprint || 'Unavailable'} revealed={revealed} />
       <button
         type="button"
-        onClick={() => onToggleVerified(selectedId)}
-        className={`h-11 rounded-[10px] text-sm font-semibold ${isVerified ? 'bg-primary-soft text-primary-dark' : 'bg-primary text-white hover:bg-primary-dark'}`}
+        disabled={busy || !contact.publicKeyBase64}
+        onClick={handleToggle}
+        className={`h-11 rounded-[10px] text-sm font-semibold disabled:opacity-50 ${
+          isVerified ? 'bg-primary-soft text-primary-dark' : 'bg-primary text-white hover:bg-primary-dark'
+        }`}
       >
-        {isVerified ? 'Verified ✓ (tap to undo)' : 'Fingerprints match — mark verified'}
+        {busy
+          ? 'Updating trust store…'
+          : isVerified
+          ? 'Verified ✓ (tap to remove pin)'
+          : 'Fingerprints match — mark verified'}
       </button>
     </Card>
   );
 }
 
-// A fingerprint shown masked: two rows of four groups of dots.
-// The real value is passed in so the reveal can be added later, but it is never displayed yet.
-function Fingerprint({ value }: { value: string }) {
+function Fingerprint({ value, revealed }: { value: string; revealed: boolean }) {
+  const groups = value.split(/\s+/).filter(Boolean);
   return (
-    <div aria-label="Fingerprint hidden" className="grid select-none grid-cols-4 gap-x-3 gap-y-1 rounded-[10px] bg-slate-50 px-3 py-2.5 font-mono text-[15px] tracking-wider text-slate-400">
-      {value.split(' ').map((_, i) => (
-        <span key={i}>••••</span>
+    <div
+      aria-label={revealed ? 'Identity fingerprint' : 'Fingerprint hidden'}
+      className={`grid select-all grid-cols-4 gap-x-3 gap-y-1 rounded-[10px] bg-slate-50 px-3 py-2.5 font-mono text-[14px] tracking-wider ${
+        revealed ? 'text-ink' : 'select-none text-slate-400'
+      }`}
+    >
+      {groups.map((group, i) => (
+        <span key={i}>{revealed ? group : '••••'}</span>
       ))}
     </div>
   );
 }
 
-// "Show" button with an eye icon.
-// FUTURE DEVELOPMENT: revealing the fingerprint (e.g. after re-entering the password).
-// For now clicking it intentionally does nothing.
-function RevealButton({ label }: { label: string }) {
+function RevealButton({ label, revealed, onToggle }: { label: string; revealed: boolean; onToggle: () => void }) {
   return (
     <button
       type="button"
-      onClick={() => { /* future: reveal fingerprint */ }}
-      aria-label={`Show ${label}`}
+      onClick={onToggle}
+      aria-label={revealed ? `Hide ${label}` : `Show ${label}`}
       className="flex h-8 items-center gap-1.5 rounded-full border border-slate-300 px-3 text-xs font-semibold text-ink hover:bg-slate-50"
     >
       <EyeIcon />
-      Show
+      {revealed ? 'Hide' : 'Show'}
     </button>
   );
 }
